@@ -171,6 +171,13 @@
         <activity android:name="com.example.s1client.feature_network.NetworkParamsActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
+        <!-- 站点人机验证（2026-12-21）：WebView 原样加载被 WAF 拦截的地址，由用户本人手动完成滑块 -->
+        <activity android:name="com.example.s1client.feature_network.WafVerifyActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name="com.example.s1client.feature_privacy.PrivacyActivity" android:exported="false" android:screenOrientation="portrait" />
         <!-- G16 长图分享卡：多选分享落点 -->
         <activity

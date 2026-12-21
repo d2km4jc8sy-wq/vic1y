@@ -24,6 +24,8 @@ suspend fun <T> safeApiCall(
         ApiResult.Failure(ApiError.Server(e.code(), e.message(), e))
     } catch (e: JsonParseException) {
         ApiResult.Failure(ApiError.Parse(e))
+    } catch (e: WafChallengeException) {
+        ApiResult.Failure(ApiError.Verification(e))
     } catch (e: IOException) {
         ApiResult.Failure(ApiError.Network(e))
     } catch (e: Exception) {

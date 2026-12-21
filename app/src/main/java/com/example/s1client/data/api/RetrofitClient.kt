@@ -209,6 +209,44 @@ object RetrofitClient {
         }
     }
 
+    // ===== WAF 放行 Cookie 同步（2026-12-21）=====
+    // 用户手动通过站点滑块后，放行 Cookie 落在系统 WebView 的 CookieManager 里，
+    // 这里挑出 WAF 相关的 Cookie 合并进 OkHttp 的 cookieStore（不搬论坛会话 Cookie，
+    // 避免把 App 已登录的 Discuz 会话覆盖成 WebView 的访客会话）。
+    private fun isWafCookieName(name: String): Boolean {
+        val n = name.lowercase()
+        return n.startsWith("acw_") ||
+            n.startsWith("cdn_sec") ||
+            n.startsWith("acs_") ||
+            n.startsWith("waf") ||
+            n.startsWith("aliyun") ||
+            n.startsWith("ssxmod")
+    }
+
+    /** 返回成功并入的条数；raw 为 CookieManager.getCookie() 的 "k=v; k2=v2" 串 */
+    fun syncWafCookiesFromWebView(raw: String?): Int {
+        if (raw.isNullOrBlank()) return 0
+        var count = 0
+        for (pair in raw.split(";")) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val name = pair.substring(0, idx).trim()
+            val value = pair.substring(idx + 1).trim()
+            if (name.isEmpty() || value.isEmpty() || !isWafCookieName(name)) continue
+            val cookie = Cookie.Builder()
+                .name(name)
+                .value(value)
+                .hostOnlyDomain(MAIN_HOST)
+                .path("/")
+                .secure()
+                .build()
+            cookieStore.getOrPut(MAIN_HOST) { mutableMapOf() }[name] = cookie
+            count++
+        }
+        if (count > 0) persistCookies()
+        return count
+    }
+
     fun clearCookies() {
         cookieStore.clear()
         appContext?.getSharedPreferences(COOKIE_PREF, Context.MODE_PRIVATE)
@@ -266,11 +304,35 @@ object RetrofitClient {
                 }
                 chain.proceed(b.build())
             }
+            // ===== WAF 人机验证闸门（2026-12-21）=====
+            // 站点接入阿里云 ESA 后，未带放行 Cookie 的请求会拿到 200 + 滑块验证 HTML。
+            // 检测到挑战页就弹 WebView 由用户本人手动通过，放行 Cookie 同步回来后重试一次。
+            .addInterceptor { chain ->
+                val request = chain.request()
+                var response = chain.proceed(request)
+                if (WafGate.looksLikeChallenge(response) && isForumHost(request.url.host)) {
+                    response.close()
+                    val ctx = appContext
+                    val retryable = request.body?.isOneShot() != true
+                    Log.i(TAG, "WAF challenge intercepted: ${request.url.encodedPath}")
+                    val passed = ctx != null && retryable &&
+                        WafGate.requestVerification(ctx, request.url.toString())
+                    if (!passed) throw WafChallengeException()
+                    response = chain.proceed(request)
+                    if (WafGate.looksLikeChallenge(response)) {
+                        response.close()
+                        Log.w(TAG, "WAF still blocking after verification")
+                        throw WafChallengeException("人机验证已通过但请求仍被拦截，请稍后重试")
+                    }
+                }
+                response
+            }
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             // 长贴（几百楼）单页响应体很大，弱网下 20s readTimeout 很容易踩到 ——
             // 表现为"进入帖子提示加载失败"。callTimeout 兜住整个调用（连接+读+写+重试）。
-            .callTimeout(60, TimeUnit.SECONDS)
+            // 2026-12-21：callTimeout 需覆盖用户手动通过 WAF 滑块的最长等待（WafGate 180s）。
+            .callTimeout(WafGate.VERIFY_TIMEOUT_SEC + 60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }

@@ -14,6 +14,9 @@ sealed class ApiError(val userMessage: String, val cause: Throwable? = null) {
         ApiError("服务器错误(" + code + ")" + (msg?.let { "：" + it } ?: ""), cause)
     class Parse(cause: Throwable) :
         ApiError("数据解析失败", cause)
+    /** 站点人机验证未完成 / 未通过（2026-12-21） */
+    class Verification(cause: Throwable? = null) :
+        ApiError(cause?.message?.takeIf { it.isNotBlank() } ?: "需要完成站点人机验证，验证通过后会自动重试", cause)
     class Unknown(cause: Throwable) :
         ApiError("出错了：" + (cause.message ?: cause.javaClass.simpleName), cause)
 }
