@@ -94,6 +94,7 @@ import com.example.s1client.data.api.RetrofitClient
 import com.example.s1client.data.cache.ForumDataCache
 import com.example.s1client.data.model.ProfileData
 import com.example.s1client.data.store.FavoriteManager
+import com.example.s1client.util.CoverResolver
 import com.example.s1client.util.JsonParser
 import com.example.s1client.util.avatarUrl
 import kotlinx.coroutines.delay
@@ -187,8 +188,39 @@ fun XhsPostCard(
     var cachedCover by remember(post.tid) {
         mutableStateOf(CoverCacheStore.get(ctx).get(post.tid))
     }
-    val effectiveCover = post.coverUrl ?: cachedCover
-    val showImage = !dataSaver && !effectiveCover.isNullOrBlank()
+    // 从详情页返回首页时重读缓存：刚看过的帖子已在详情页把首楼首图写进 CoverCacheStore
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, post.tid) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val fresh = CoverCacheStore.get(ctx).get(post.tid)
+                if (fresh != null && fresh != cachedCover) cachedCover = fresh
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // 封面图本身加载失败（图床被墙/防盗链/超时）时退回纯文字封面，不留一块空白占位
+    var coverFailed by remember(post.tid) { mutableStateOf(false) }
+    val effectiveCover = post.coverUrl?.takeIf { it.isNotBlank() }
+        ?: cachedCover?.takeIf { it.isNotBlank() }
+    val showImage = !dataSaver && !coverFailed && !effectiveCover.isNullOrBlank()
+    // 首页封面自动补齐（2026-12-21 用户要求"首页直接显图"）：
+    // 接口没给预览图、本地也没记录（含"确认无图"标记）时，后台解析该帖首楼第一张内容图；
+    // CoverResolver 自带 3 并发限流 + 内存去重，结果写回 CoverCacheStore 后本卡立即换带图样式。
+    LaunchedEffect(post.tid, dataSaver) {
+        if (dataSaver) return@LaunchedEffect
+        if (!post.coverUrl.isNullOrBlank()) return@LaunchedEffect
+        if (cachedCover != null) return@LaunchedEffect
+        val url = CoverResolver.resolve(post.tid)
+        cachedCover = withContext(Dispatchers.IO) {
+            val store = CoverCacheStore.get(ctx)
+            if (store.get(post.tid) == null) {
+                if (url.isNullOrBlank()) store.putNoImage(post.tid) else store.put(post.tid, url)
+            }
+            store.get(post.tid)
+        }
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     val s1 = LocalS1Colors.current
     // 按压缩放：interactionSource 与点击共用，按下才有反馈
@@ -387,6 +419,7 @@ fun XhsPostCard(
                         model = cover,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        onError = { coverFailed = true },
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(post.coverAspect ?: 1f)

@@ -376,6 +376,15 @@ object RetrofitClient {
                 }
                 chain.proceed(b.build())
             }
+            // 图片加载诊断（仅 debug 构建）：封面图来自 img.stage1st.com / 外部图床，
+            // 失败时卡片会停在空白占位，需要日志判断是网络/防盗链/被站点拦截。
+            .apply {
+                if (BuildConfig.DEBUG) {
+                    addInterceptor(HttpLoggingInterceptor().apply {
+                        level = HttpLoggingInterceptor.Level.BASIC
+                    })
+                }
+            }
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)

@@ -92,7 +92,12 @@ object CoverResolver {
         RetrofitClient.httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@withIo null
             val html = resp.body?.string().orEmpty()
-            pickFirstContentImage(html)
+            val picked = pickFirstContentImage(html)
+            if (picked == null) {
+                // 诊断：只在 debug 日志可见；不打印页面内容
+                Log.d(TAG, "no cover tid=$tid htmlLen=${html.length} imgTags=${Regex("<img", RegexOption.IGNORE_CASE).findAll(html).count()}")
+            }
+            picked
         }
     }
 
@@ -104,28 +109,52 @@ object CoverResolver {
      *   - `static/image/magic/` 魔法道具
      *   - 头像（class="avatar" / avatars 域名）
      * 保留项：`data/attachment/` 附件图、`uc_server/avatar` 之外的站外图。
+     *
+     * 2026-12-21 修复：Discuz 附件图是懒加载的，真实地址在 `zoomfile` / `file` /
+     * `data-original` / `data-src` 上，而 `src` 只是 `common/none.gif` 占位图。
+     * 旧实现只看 `src`，占位图被公共图标规则排除 → 首页解析出的封面几乎全是"无图"。
+     * 现在按 懒加载真实地址 > src 的顺序逐个候选属性尝试。
      */
     internal fun pickFirstContentImage(html: String): String? {
         if (html.isBlank()) return null
-        val imgRe = Regex("""<img[^>]+?src\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        for (m in imgRe.findAll(html)) {
-            val src = m.groupValues[1].trim()
-            if (src.isEmpty()) continue
-            // 取这个 img 标签的完整文本，用来排除头像
-            val whole = m.value.lowercase()
-            val isAvatar = whole.contains("avatar") || whole.contains("uc_server")
-            if (isAvatar) continue
-            if (src.contains("static/image/smiley")) continue
-            if (src.contains("static/image/common")) continue
-            if (src.contains("static/image/magic")) continue
-            if (src.startsWith("data:image")) continue          // 内联 base64 占位
-            if (src.startsWith("//")) continue
-            // 附件图或真正的站外图
-            val ok = src.startsWith("data/attachment") ||
-                src.startsWith("http://") || src.startsWith("https://")
-            if (!ok) continue
-            return if (src.startsWith("http")) src
-            else "https://stage1st.com/2b/$src"
+        val imgTagRe = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+        val attrRe = Regex("""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
+        for (tagMatch in imgTagRe.findAll(html)) {
+            val tag = tagMatch.value
+            val whole = tag.lowercase()
+            // 整标签是头像（class="avatar" / avatar 域名 / uc_server）→ 整张跳过
+            if (whole.contains("avatar") || whole.contains("uc_server")) continue
+            val attrs = HashMap<String, String>()
+            for (m in attrRe.findAll(tag.substring(4))) {
+                val name = m.groupValues[1].lowercase()
+                val value = m.groups[2]?.value ?: m.groups[3]?.value ?: m.groups[4]?.value.orEmpty()
+                attrs[name] = value
+            }
+            // 优先取懒加载真实地址；都取不到时再退回 src
+            val candidates = listOf("zoomfile", "file", "data-original", "data-src", "src")
+            for (attr in candidates) {
+                val src = attrs[attr]?.trim().orEmpty()
+                if (src.isEmpty()) continue
+                // 同时覆盖站内相对路径 static/image/... 与 CDN 绝对地址 static.stage1st.com/image/...
+                if (src.contains("image/smiley")) continue
+                if (src.contains("image/common")) continue
+                if (src.contains("image/magic")) continue
+                if (src.contains("avatar")) continue
+                if (src.startsWith("data:image")) continue          // 内联 base64 占位
+                if (src.startsWith("//")) continue
+                // 附件图或真正的站外图
+                val ok = src.startsWith("data/attachment") ||
+                    src.startsWith("http://") || src.startsWith("https://")
+                if (!ok) continue
+                if (src.startsWith("http")) return src
+                // Discuz 附件图站内相对路径 data/attachment/forum/... 的 403 直链在站内不可用，
+                // 实际文件走图床 CDN：https://img.stage1st.com/forum/...（2026-12-21 实测：
+                // stage1st.com/2b/data/attachment/... 返回 403；详情页缓存的封面都是 img.stage1st.com）
+                if (src.startsWith("data/attachment/")) {
+                    return "https://img.stage1st.com/" + src.removePrefix("data/attachment/")
+                }
+                return "https://img.stage1st.com/$src"
+            }
         }
         return null
     }
