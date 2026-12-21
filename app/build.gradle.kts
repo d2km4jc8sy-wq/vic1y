@@ -46,9 +46,9 @@ android {
         applicationId = "com.example.s1client"
         minSdk = 24
         targetSdk = 35
-        // versionCode = git 提交数（见文件顶部）；versionName 1.2：正式版（相机过片扳手上左缘 + 布局方案B）
+        // versionCode = git 提交数（见文件顶部）；versionName 1.3：适配站点人机验证 + 首页封面自动补齐
         versionCode = gitCommitCount
-        versionName = "1.2"
+        versionName = "1.3"
     }
 
     compileOptions {

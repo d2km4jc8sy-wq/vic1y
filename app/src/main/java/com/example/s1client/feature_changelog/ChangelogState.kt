@@ -17,6 +17,17 @@ object ChangelogData {
     /** 内置更新日志：最新的在最上（ChangelogTest 锚定顺序与内容非空） */
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "1.3",
+            date = "2026-12-21",
+            lines = listOf(
+                "适配站点人机验证：请求被验证页拦截时弹出系统浏览器验证页，手动完成滑块后自动继续，不再误报网络连接失败",
+                "新增：首页卡片自动解析首楼配图并显示封面（限 3 并发，不卡列表）",
+                "修复：Discuz 懒加载附件图片地址识别，封面图床改用 img.stage1st.com",
+                "优化：封面图源不可达时自动回退纯文字封面，不再留空白占位",
+                "工程：新增封面解析单元测试；封面缓存库升级并清理旧的误判记录",
+            )
+        ),
+        ChangelogEntry(
             version = "1.2",
             date = "2026-10-20",
             lines = listOf(
